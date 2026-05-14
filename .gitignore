@@ -1,0 +1,22 @@
+cat > .gitignore << 'EOF'
+# ROOT & build artifacts
+*.root
+*.so
+*.pcm
+*.o
+CMakeFiles/
+cmake_install.cmake
+Makefile
+
+# Large outputs (keep only key results)
+plots/fit_*.png
+!plots/Kstar_reconstruction.png
+results/*.root
+!results/yield_vs_mult.txt
+
+# System files
+.DS_Store
+Thumbs.db
+*.swp
+*~
+EOF
