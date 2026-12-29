@@ -1,200 +1,142 @@
-#include "TH1D.h"
-#include "TLorentzVector.h"
-#include "TRandom3.h"
-#include "TCanvas.h"
-#include "TSystem.h"
-#include "TFile.h"
-#include "TTree.h"
-#include "TVector3.h"
-#include "TMath.h"
-#include "TLegend.h"
+// K*(892) -> K pi in simulated events: mixed-event background and yields in
+// four multiplicity classes. Run: root -l -b -q RunAnalysis.C
+#include <TCanvas.h>
+#include <TGenPhaseSpace.h>
+#include <TH1D.h>
+#include <TLegend.h>
+#include <TLorentzVector.h>
+#include <TMath.h>
+#include <TRandom3.h>
+#include <TStyle.h>
+#include <TSystem.h>
+#include <deque>
+#include <fstream>
 #include <iostream>
 #include <vector>
-#include <utility>
-#include <fstream>
+
+const double M_PION = 0.13957, M_KAON = 0.49368, M_KSTAR = 0.892, WIDTH = 0.050; // GeV
+const double WIN_LO = 0.80, WIN_HI = 0.98;                                       // signal window
+
+struct Event
+{
+    std::vector<TLorentzVector> pions, kaons;
+};
 
 void RunAnalysis()
 {
-    std::cout << "========================================" << std::endl;
-    std::cout << "  ALICE Analysis Demo: K* Reconstruction  " << std::endl;
-    std::cout << "========================================" << std::endl;
-
-    // 1. Auto-create directories
     gSystem->mkdir("plots", kTRUE);
     gSystem->mkdir("results", kTRUE);
+    gStyle->SetOptStat(0);
 
-    // 2. Create Histograms (4 multiplicity bins)
-    TH1D *hSame[4];
-    TH1D *hMix[4];
-    TH1D *hCorr[4];
-
-    for (int i = 0; i < 4; ++i)
-    {
-        hSame[i] = new TH1D(Form("hSame_bin%d", i), Form("Same Event Bin %d;M (GeV/c^{2});Counts", i), 100, 0.7, 1.1);
-        hMix[i] = new TH1D(Form("hMix_bin%d", i), Form("Mixed Event Bin %d;M (GeV/c^{2});Counts", i), 100, 0.7, 1.1);
-        hCorr[i] = new TH1D(Form("hCorr_bin%d", i), Form("Correlated Signal Bin %d;M (GeV/c^{2});Counts", i), 100, 0.7, 1.1);
-    }
-
-    // 3. Mixing Pools (store recent events as vectors of TVector3)
-    std::vector<std::vector<TVector3>> pool0, pool1, pool2, pool3;
-    std::vector<std::vector<TVector3>> *pools[4] = {&pool0, &pool1, &pool2, &pool3};
-    const int poolSize = 5;
-
+    const int nEvents = 100000, nBins = 4;
+    const size_t poolSize = 5;
+    const double kstarPerEvent = 0.5;
     TRandom3 rng(42);
-    int nEvents = 20000; // Reduced slightly for speed/stability, increase if needed
+    gRandom = &rng;
 
-    std::cout << "Processing " << nEvents << " events..." << std::endl;
+    TH1D *hSame[nBins], *hMix[nBins], *hSig[nBins];
+    for (int b = 0; b < nBins; ++b)
+    {
+        TString title = Form("multiplicity class %d;M(K#pi) (GeV/c^{2});pairs", b);
+        hSame[b] = new TH1D(Form("hSame%d", b), title, 100, 0.7, 1.1);
+        hMix[b] = new TH1D(Form("hMix%d", b), title, 100, 0.7, 1.1);
+        hSame[b]->Sumw2();
+        hMix[b]->Sumw2();
+    }
+    std::deque<Event> pool[nBins];
+    double truth[nBins] = {0};
 
-    // 4. Event Loop
+    auto track = [&](double mass)
+    {
+        TLorentzVector p;
+        p.SetPtEtaPhiM(0.15 + rng.Exp(0.5), rng.Uniform(-0.8, 0.8), rng.Uniform(-TMath::Pi(), TMath::Pi()), mass);
+        return p;
+    };
+    auto fillPairs = [](const Event &a, const Event &b, TH1D *h)
+    {
+        for (auto &k : a.kaons)
+            for (auto &pi : b.pions)
+                h->Fill((k + pi).M());
+    };
+
+    double daughters[2] = {M_KAON, M_PION};
+    TGenPhaseSpace decay;
     for (int ev = 0; ev < nEvents; ++ev)
     {
-        if (ev % 5000 == 0)
-            std::cout << "  -> Processed " << ev << " events" << std::endl;
-
         double mult = rng.Uniform(0, 100);
-        int bin = (mult < 25) ? 0 : (mult < 50) ? 1
-                                : (mult < 75)   ? 2
-                                                : 3;
+        int b = int(mult / 25);
 
-        // Generate Tracks
-        int nTracks = rng.Poisson(10 + mult * 0.3);
-        std::vector<TVector3> tracks;
-        tracks.reserve(nTracks);
-        for (int t = 0; t < nTracks; ++t)
+        Event event;
+        for (int i = rng.Poisson(8 + 0.24 * mult); i > 0; --i) event.pions.push_back(track(M_PION));
+        for (int i = rng.Poisson(2 + 0.06 * mult); i > 0; --i) event.kaons.push_back(track(M_KAON));
+
+        // add a K* decay in some of the events
+        if (rng.Uniform() < kstarPerEvent)
         {
-            double pt = rng.Exp(0.5);
-            double eta = rng.Uniform(-0.8, 0.8);
-            double phi = rng.Uniform(0, 2 * TMath::Pi());
-            tracks.emplace_back(pt * TMath::Cos(phi), pt * TMath::Sin(phi), pt * TMath::SinH(eta));
+            double m = 0;
+            while (m < 0.70 || m > 1.10) m = rng.BreitWigner(M_KSTAR, WIDTH);
+            TLorentzVector p;
+            p.SetPtEtaPhiM(rng.Exp(1.0), rng.Uniform(-0.8, 0.8), rng.Uniform(-TMath::Pi(), TMath::Pi()), m);
+            decay.SetDecay(p, 2, daughters);
+            decay.Generate();
+            event.kaons.push_back(*decay.GetDecay(0));
+            event.pions.push_back(*decay.GetDecay(1));
+            if (m > WIN_LO && m < WIN_HI) ++truth[b];
         }
 
-        // Add this event (vector of tracks) to the pool of recent events
-        if ((int)pools[bin]->size() >= poolSize)
+        fillPairs(event, event, hSame[b]);
+        // mix only with earlier events of the same class, never with itself
+        for (auto &old : pool[b])
         {
-            pools[bin]->erase(pools[bin]->begin());
+            fillPairs(event, old, hMix[b]);
+            fillPairs(old, event, hMix[b]);
         }
-        pools[bin]->push_back(tracks);
-
-        // Inject K* Signal (5% probability for clear visibility)
-        if (rng.Uniform() < 0.05)
-        {
-            double mass = 0.892 + rng.Gaus(0, 0.008); // K* mass ~0.892 GeV
-            hSame[bin]->Fill(mass);
-        }
-
-        // Event Mixing (Background)
-        // Pair current tracks with tracks from the pool (each pool entry is a previous event)
-        for (const auto &track_sig : tracks)
-        {
-            for (const auto &bgEvent : *pools[bin])
-            {
-                for (const auto &track_bg : bgEvent)
-                {
-                    TLorentzVector v1, v2, comb;
-                    // Pion (0.139) + Kaon (0.493)
-                    v1.SetPtEtaPhiM(track_sig.Perp(), track_sig.Eta(), track_sig.Phi(), 0.139);
-                    v2.SetPtEtaPhiM(track_bg.Perp(), track_bg.Eta(), track_bg.Phi(), 0.493);
-                    comb = v1 + v2;
-                    hMix[bin]->Fill(comb.M());
-                }
-            }
-        }
+        pool[b].push_back(event);
+        if (pool[b].size() > poolSize) pool[b].pop_front();
     }
 
-    std::cout << "Normalizing and Subtracting..." << std::endl;
-
-    // 5. Normalize and Subtract
-    for (int i = 0; i < 4; ++i)
-    {
-        double intSame = hSame[i]->Integral();
-        double intMix = hMix[i]->Integral();
-
-        if (intMix > 0)
-        {
-            double alpha = intSame / intMix;
-            hMix[i]->Scale(alpha);
-            hCorr[i]->Add(hSame[i], hMix[i], 1.0, -1.0);
-        }
-    }
-
-    // 6. PLOTTING (Do this BEFORE closing file!)
-    std::cout << "Creating Plots..." << std::endl;
-    TCanvas *c = new TCanvas("c", "K* Reconstruction", 1200, 800);
+    std::ofstream out("results/yield_vs_mult.txt");
+    out << "class\ttrue\tyield\terror\tS/B\n";
+    std::cout << "class  true   yield   error   S/B\n";
+    TCanvas *c = new TCanvas("c", "", 1200, 800);
     c->Divide(2, 2);
-
-    for (int i = 0; i < 4; ++i)
+    for (int b = 0; b < nBins; ++b)
     {
-        c->cd(i + 1);
-        gPad->SetLogy(); // Log scale to see the peak clearly
+        // scale the mixed events in the sidebands only, away from the peak
+        auto side = [](TH1D *h)
+        { return h->Integral(h->FindBin(0.701), h->FindBin(0.759)) + h->Integral(h->FindBin(1.021), h->FindBin(1.099)); };
+        double nSide = side(hSame[b]);
+        hMix[b]->Scale(nSide / side(hMix[b]));
+        hSig[b] = (TH1D *)hSame[b]->Clone(Form("hSig%d", b));
+        hSig[b]->Add(hMix[b], -1);
 
-        // Styling
-        hSame[i]->SetLineColor(kBlack);
-        hMix[i]->SetLineColor(kRed);
-        hCorr[i]->SetLineColor(kBlue);
-        hCorr[i]->SetLineWidth(2);
+        int lo = hSig[b]->FindBin(WIN_LO + 1e-4), hi = hSig[b]->FindBin(WIN_HI - 1e-4);
+        double error, y = hSig[b]->IntegralAndError(lo, hi, error);
+        double background = hMix[b]->Integral(lo, hi);
+        error = sqrt(error * error + background * background / nSide); // scale factor error
+        out << b << "\t" << truth[b] << "\t" << y << "\t" << error << "\t" << y / background << "\n";
+        std::cout << Form("%d   %6.0f  %6.0f  %6.0f   %.4f\n", b, truth[b], y, error, y / background);
 
-        // Draw
-        hSame[i]->Draw("E");
-        hMix[i]->Draw("E SAME");
-        hCorr[i]->Draw("E SAME");
-
-        // Legend
-        TLegend *leg = new TLegend(0.6, 0.6, 0.88, 0.88);
-        leg->SetFillColor(0);
-        leg->AddEntry(hSame[i], "Same Event", "l");
-        leg->AddEntry(hMix[i], "Mixed Event", "l");
-        leg->AddEntry(hCorr[i], "Correlated", "l");
+        c->cd(b + 1);
+        hSig[b]->SetLineColor(kBlue + 1);
+        hSig[b]->Draw("E");
+        TLegend *leg = new TLegend(0.55, 0.78, 0.88, 0.88);
+        leg->SetBorderSize(0);
+        leg->AddEntry(hSig[b], "same - mixed", "l");
         leg->Draw();
     }
-    c->SaveAs("plots/Kstar_reconstruction.png");
-    std::cout << "✅ Plot saved to: plots/Kstar_reconstruction.png" << std::endl;
-
-    // 7. SAVING TO FILE (Do this LAST)
-    std::cout << "Saving Results..." << std::endl;
-    TFile *outFile = new TFile("results/analysis_output.root", "RECREATE");
-
-    // Write histograms
-    for (int i = 0; i < 4; ++i)
+    c->SaveAs("plots/Kstar_signal.png");
+    TCanvas *c2 = new TCanvas("c2", "", 1200, 800);
+    c2->Divide(2, 2);
+    for (int b = 0; b < nBins; ++b)
     {
-        hSame[i]->Write();
-        hMix[i]->Write();
-        hCorr[i]->Write();
+        c2->cd(b + 1);
+        hSame[b]->SetMinimum(0);
+        hSame[b]->SetLineColor(kBlack);
+        hSame[b]->Draw("E");
+        hMix[b]->SetLineColor(kRed + 1);
+        hMix[b]->Draw("HIST SAME");
     }
-
-    // Write Summary Tree
-    TTree *summary = new TTree("summary", "Analysis Summary");
-    int bin_idx;
-    double yield_val, significance;
-    summary->Branch("bin", &bin_idx);
-    summary->Branch("yield", &yield_val);
-    summary->Branch("significance", &significance);
-
-    std::cout << "\n=== Final Results ===" << std::endl;
-    for (int i = 0; i < 4; ++i)
-    {
-        yield_val = hCorr[i]->Integral();
-        double bg = hMix[i]->Integral();
-        significance = (bg > 0) ? yield_val / TMath::Sqrt(bg) : 0;
-
-        std::cout << "Bin " << i << ": Yield = " << yield_val
-                  << ", Significance = " << significance << " sigma" << std::endl;
-
-        bin_idx = i;
-        summary->Fill();
-    }
-    summary->Write();
-    outFile->Close();
-    std::cout << "✅ Data saved to: results/analysis_output.root" << std::endl;
-    std::cout << "========================================" << std::endl;
-    std::ofstream out("results/yield_vs_mult.txt");
-    out << "Bin\tYield\tSignificance\n";
-    for (int i = 0; i < 4; ++i)
-    {
-        double y = hCorr[i]->Integral();
-        double b = hMix[i]->Integral();
-        double s = (b > 0) ? y / TMath::Sqrt(b) : 0;
-        out << i << "\t" << y << "\t" << s << "\n";
-    }
-    out.close();
-    std::cout << "📄 Summary saved to: results/yield_vs_mult.txt" << std::endl;
+    c2->SaveAs("plots/Kstar_background.png");
+    gRandom = nullptr;
 }

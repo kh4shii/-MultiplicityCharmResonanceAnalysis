@@ -1,21 +1,22 @@
-cat > README.md << 'EOF'
-# 🧪 Multiplicity-Dependent K*(892)± Reconstruction Framework
+# K*(892) yields with event mixing
 
-A streamlined ROOT/C++ analysis macro implementing event-mixing background subtraction and multiplicity-differential yield extraction. Built as focused preparation for the **BEACON project** (NCN OPUS 2024/55/B/ST2/01643) at Warsaw University of Technology, directly inspired by recent ALICE publications from Dr. Małgorzata Janik's group.
+The K*(892) is broad and sits on a large background of random Kπ pairs. This ROOT macro simulates such events, estimates the background by event mixing and extracts the K* yield in four multiplicity classes. The number of K* put in is known, so the result can be checked.
 
-## 🎯 Physics Motivation
-This framework replicates core techniques from:
-- **ALICE 1**: *K*(892)± multiplicity dependence in pp at √s = 13 TeV* (Phys. Lett. B 874, 2026)  
-- **ALICE 2**: *Ξc⁺, Ξc⁰ multiplicity dependence in pp at √s = 13 TeV* (JHEP 12, 2025)
+There are 100,000 events with random pions and kaons, and half of them also contain a K* decay. Kaons and pions from the same event are paired, then the same is done with tracks from different events of the same class. The mixed pairs are scaled to match in the sidebands (below 0.76 and above 1.02 GeV) and subtracted. The yield is counted between 0.80 and 0.98 GeV.
 
-Key capabilities:
-- ✅ Event-mixing background suppression with multiplicity-matched pools
-- ✅ Integral normalization & signal extraction via Same−Mixed subtraction
-- ✅ Multiplicity-differential yield & significance calculation
-- ✅ Publication-style 4-panel visualization (log-scale for peak visibility)
-- ✅ O2-inspired modular design (easily extensible to D⁰-hadron correlations)
+![Signal](plots/Kstar_signal.png)
 
-## 🚀 How to Run
-```bash
-# Requirements: ROOT ≥ 6.24
+| Multiplicity class | put in | measured | signal / background |
+|---|---|---|---|
+| 0 (lowest) | 11276 | 10123 ± 786 | 4.4% |
+| 1 | 11357 | 9963 ± 1161 | 2.0% |
+| 2 | 11267 | 9706 ± 1537 | 1.1% |
+| 3 (highest) | 11171 | 11821 ± 1907 | 0.9% |
+
+All four agree within 1.5 standard deviations. The error grows with multiplicity because the number of random pairs rises much faster than the signal.
+
+The yields should come out slightly low, since the tails of the K* reach into the sidebands and part of the signal is subtracted with the background. Fitting a Breit-Wigner plus background would avoid that. The simulation has perfect particle identification, no charge selection and no detector, and the K* is the only resonance in it.
+
+```
 root -l -b -q RunAnalysis.C
+```
